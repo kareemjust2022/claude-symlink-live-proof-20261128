@@ -1,0 +1,55 @@
+name: Disposable symlink token live proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: symlink-live-proof-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  live-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out disposable test repository
+        uses: actions/checkout@v4
+        with:
+          path: proof
+          fetch-depth: 1
+
+      - name: Check out pinned vulnerable action source
+        uses: actions/checkout@v4
+        with:
+          repository: anthropics/claude-code-action
+          ref: 4411a9e9b0283becf4b924f7bce360fd7756c78c
+          path: action-src
+          fetch-depth: 1
+
+      - name: Install Bun 1.4.4
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install pinned action dependencies
+        working-directory: action-src
+        run: bun install --frozen-lockfile --production
+
+      - name: Run real MCP disclosure and independent GitHub replay
+        working-directory: proof
+        env:
+          TEST_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TEST_ACTION_SOURCE: ${{ github.workspace }}/action-src/src/mcp/github-file-ops-server.ts
+        run: bun ./live/live-reproduce.ts
+
+      - name: Preserve redacted evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-symlink-proof-${{ github.run_id }}
+          path: proof/live-result.json
+          if-no-files-found: warn
+          retention-days: 30
